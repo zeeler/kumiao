@@ -146,3 +146,14 @@ extension NaturalTests {
     XCTAssertEqual(count, 2)
   }
 }
+
+extension NaturalTests {
+  func testRequestTimeout() async throws {
+    let config = try ModelEndpoint(address: "https://example.invalid/v1", model: "mock")
+    let api = Planner(config: config, token: "private-token") { _ in throw URLError(.timedOut) }
+    do {
+      _ = try await api.plan("查找资料")
+      XCTFail("超时不得返回计划")
+    } catch { XCTAssertFalse(error.localizedDescription.contains("private-token")) }
+  }
+}

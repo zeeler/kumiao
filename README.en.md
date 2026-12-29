@@ -8,11 +8,15 @@ Kumio is a native macOS app for finding information in files you already have. A
 
 *The screenshot uses sample data. The app interface is in Chinese. The repository is named kumiao, while the Swift package and app bundle use Kumio.*
 
+Preview file counts and exclude private subfolders before adding a source. Retry individual failures and keep manually edited drafts alongside new copies. Search lists path-only matches separately. Excluding or restoring results updates both totals and exported reports.
+
+[Open format specification](docs/KUMIO-MD.md) · [Markdown example](docs/examples/policy.txt.md) · [Acceptance checks](docs/ACCEPTANCE.md)
+
 ## System and hardware
 
 | Use case | Recommended setup |
 | --- | --- |
-| Current release, v0.9.0 | macOS 14 Sonoma or later on Apple silicon (arm64) |
+| Current release, v0.10.0 | macOS 14 Sonoma or later on Apple silicon (arm64) |
 | Organizing files, searching and connecting to an external model service | Apple M1 with 8 GB of unified memory as a starting point |
 | Planning for future built-in MLX inference | Consider 16 GB or more of unified memory, or 24 GB or more for larger models or longer contexts |
 

@@ -4,6 +4,7 @@ public struct Source: Codable, Identifiable, Sendable {
   public let id: UUID
   public let name: String
   let bookmark: Data
+  public var exclusions: Set<String>?
   public init(_ url: URL, id: UUID = UUID()) throws {
     self.id = id
     name = url.lastPathComponent

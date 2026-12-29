@@ -8,6 +8,7 @@ struct SearchView: View {
   let read: (SearchFile) -> Void
   var store = EndpointStore()
   @State private var report = false
+  @State private var related: SearchFile?
   @State private var editing: SearchFile?
   @State private var preview: URL?
   @State private var details = false
@@ -111,6 +112,13 @@ struct SearchView: View {
         if !model.natural && model.submitted != model.query && !model.busy {
           Text("输入已修改，按回车更新结果").foregroundStyle(.secondary)
         }
+        if !model.omitted.isEmpty {
+          HStack {
+            Text("本次已排除 " + String(model.omitted.count) + " 份，重新查询时恢复")
+            Spacer()
+            Button("恢复全部") { model.restoreResults() }.accessibilityIdentifier("search.restore")
+          }.padding(.horizontal, 20).padding(.vertical, 6).background(Color.orange.opacity(0.08))
+        }
         content.disabled(model.planning).frame(maxWidth: .infinity, maxHeight: .infinity)
       }
       Divider()
@@ -129,6 +137,12 @@ struct SearchView: View {
     .task { if !model.ready { await model.execute() } }
     .sheet(isPresented: $report) { ReportView(text: model.report()) }
     .quickLookPreview($preview)
+    .sheet(item: $related) { file in
+      RelatedFiles(model: model, file: file) { item in
+        related = nil
+        read(item)
+      }
+    }
     .sheet(item: $editing) { file in
       VersionEditor(file: file) { name, tag in
         Task { await model.execute(edit: file, group: name, revision: tag) }
@@ -174,7 +188,16 @@ struct SearchView: View {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
           if model.tab == 0 {
-            ForEach(model.shown) { row($0) }
+            let shown = model.shown
+            let paths = shown.filter { $0.location == "文件路径" }
+            ForEach(shown.filter { $0.location != "文件路径" }) { row($0) }
+            if !paths.isEmpty {
+              Text("仅文件名或路径命中 · " + String(paths.count) + " 份").font(.headline).frame(
+                maxWidth: .infinity, alignment: .leading
+              ).padding(8).background(Color.mint.opacity(0.1)).accessibilityIdentifier(
+                "search.pathMatches")
+              ForEach(paths) { row($0) }
+            }
           } else {
             ForEach(groups) { group in
               let title =
@@ -225,7 +248,8 @@ struct SearchView: View {
       : model.submitted.split(whereSeparator: { $0.isWhitespace }).map(String.init)
     return ResultRow(
       file: file, root: source, terms: terms, reviewing: model.tab >= 2, read: { read(file) },
-      preview: { preview = source?.appendingPathComponent(file.path) }, edit: { editing = file })
+      preview: { preview = source?.appendingPathComponent(file.path) }, edit: { editing = file },
+      omit: { model.omit(file) }, related: { related = file })
   }
 }
 private struct VersionEditor: View {
@@ -261,6 +285,50 @@ private struct VersionEditor: View {
     }.padding(24).frame(width: 440).onAppear {
       name = file.group
       revision = file.revision
+    }
+  }
+}
+
+private struct RelatedFiles: View {
+  @ObservedObject var model: SearchModel
+  let file: SearchFile
+  let read: (SearchFile) -> Void
+  @Environment(\.dismiss) var dismiss
+  @State private var files: [SearchFile]?
+  @State private var message = ""
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("全库同组资料").font(.title2.bold())
+        Spacer()
+        Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier(
+          "related.close")
+      }
+      Text("只显示当前结果以外的同组文件，含待核对的版本线索，不计入本次统计。").foregroundStyle(.secondary)
+      if let files {
+        if files.isEmpty {
+          Text("暂未找到其他同组文件。")
+        } else {
+          List(files) { item in
+            Button {
+              read(item)
+            } label: {
+              VStack(alignment: .leading) {
+                Text((model.origin(item)?.root.lastPathComponent ?? "") + "/" + item.path)
+                  .lineLimit(2)
+                Text(item.revision + " · " + item.evidence).foregroundStyle(.secondary)
+              }
+            }.buttonStyle(.plain).accessibilityIdentifier("related.file." + item.id)
+          }
+        }
+      } else if !message.isEmpty {
+        Text(message)
+      } else {
+        ProgressView()
+      }
+      Spacer()
+    }.padding(20).frame(width: 520, height: 340).task {
+      do { files = try await model.related(file) } catch { message = error.localizedDescription }
     }
   }
 }

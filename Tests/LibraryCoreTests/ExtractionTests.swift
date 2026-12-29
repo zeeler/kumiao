@@ -42,7 +42,16 @@ final class ExtractionTests: XCTestCase {
     XCTAssertTrue(try String(contentsOf: url).contains(id))
     try Data("手写".utf8).write(to: url)
     try file("a.txt", "更新")
-    XCTAssertEqual(try runExport().issues.count, 1)
+    let result = try runExport()
+    XCTAssertEqual(result.issues.count, 1)
+    let dir = try XCTUnwrap(result.conflicts["a.txt"])
+    let copy = dir.appendingPathComponent("a.txt.md")
+    XCTAssertTrue(try String(contentsOf: copy).contains("更新"))
+    XCTAssertEqual(
+      try exportFolder(root, to: out, automatic: true).conflicts["a.txt"]?.path, dir.path)
+    try Data("另一个手稿".utf8).write(to: copy)
+    XCTAssertEqual(try runExport().failures, ["a.txt"])
+    XCTAssertEqual(try String(contentsOf: copy), "另一个手稿")
     XCTAssertEqual(try String(contentsOf: url), "手写")
   }
   func testBadInput() throws {
@@ -57,7 +66,7 @@ final class ExtractionTests: XCTestCase {
 
 extension ExtractionTests {
   func office(_ ext: String, _ parts: [String: String], image: Bool = false) throws -> Document {
-    let dir = tmp.appendingPathComponent("package")
+    let dir = tmp.appendingPathComponent("package-" + ext)
     for (name, text) in parts {
       let path = dir.appendingPathComponent(name)
       try fm.createDirectory(
@@ -260,5 +269,51 @@ extension ExtractionTests {
     plan.topics = [["隐私"]]
     let result = try index.evidence(plan, sources: scopes, question: "隐私政策涉及哪个产品")
     XCTAssertTrue(result.contains { $0.location == "文档标题" && $0.body == "Orchid 隐私政策" })
+  }
+}
+
+extension ExtractionTests {
+  func testPreviewExclusionAndRetry() throws {
+    try file("私人/a.txt", "私密")
+    try file("私人备份/b.txt", "公开内容")
+    try file("其他/问题.txt", "")
+    try file("~$临时.docx", "忽略")
+    try file("检索报告-a1234567.md", "# 库苗检索报告\n\n报告")
+    let excluded: Set<String> = ["私人"]
+    let scan = try Inventory(root, excluding: excluded)
+    XCTAssertEqual(scan.counts, ["txt": 2])
+    XCTAssertEqual(scan.paths.count, 2)
+    let report = try exportFolder(root, to: out, excluding: excluded)
+    XCTAssertEqual(report.failures, ["其他/问题.txt"])
+    XCTAssertFalse(fm.fileExists(atPath: out.appendingPathComponent("私人").path))
+    try file("其他/问题.txt", "修复")
+    try file("私人备份/b.txt", "稍后处理")
+    let retry = try exportFolder(root, to: out, excluding: excluded, retry: "其他/问题.txt")
+    XCTAssertEqual(retry.written, 1)
+    XCTAssertTrue(
+      try String(contentsOf: out.appendingPathComponent("私人备份/b.txt.md")).contains("公开内容"))
+    XCTAssertTrue(try String(contentsOf: out.appendingPathComponent("其他/问题.txt.md")).contains("修复"))
+  }
+}
+
+extension ExtractionTests {
+  func testPermissionRecovery() throws {
+    try file("不可读/隐藏.txt", "机密")
+    try file("公开.txt", "正文")
+    let dir = root.appendingPathComponent("不可读")
+    func mode(_ value: Int) throws {
+      try fm.setAttributes([.posixPermissions: value], ofItemAtPath: dir.path)
+    }
+    try mode(0)
+    defer { try? mode(0o700) }
+    XCTAssertEqual(try Inventory(root).inaccessible, ["不可读"])
+    let first = try runExport()
+    XCTAssertEqual(first.written, 1)
+    XCTAssertEqual(first.failures, ["不可读"])
+    try mode(0o700)
+    let second = try runExport()
+    XCTAssertEqual(second.failures, [])
+    XCTAssertEqual(second.written, 1)
+    XCTAssertEqual(second.unchanged, 1)
   }
 }

@@ -14,9 +14,33 @@ import SwiftUI
   @Published var history = [String]()
   @Published var follow = false
   @Published var query = ""
+  @Published private(set) var omitted = Set<String>()
+  private var original: SearchResults?
+  func omit(_ file: SearchFile) {
+    if original == nil { original = result }
+    omitted.insert(file.id)
+    result = SearchResults(result.files.filter { $0.id != file.id })
+  }
+  func restoreResults() {
+    if let original { result = original }
+    original = nil
+    omitted = []
+  }
+  func related(_ file: SearchFile) async throws -> [SearchFile] {
+    guard !file.group.isEmpty else { return [] }
+    let database = index
+    let ids = Set(result.files.map(\.id)).union(omitted)
+    let valid = Set(sources.map(\.id))
+    return try await Task.detached {
+      try database.search("").files.filter {
+        valid.contains($0.scope) && $0.group == file.group && !ids.contains($0.id)
+      }
+    }.value
+  }
   var shown: [SearchFile] { result.displayed(natural && plan?.unique == true) }
   var conditions: String {
-    let region = sources.first { $0.id == scope }?.root.lastPathComponent ?? LibraryCopy.allFolders
+    var region = sources.first { $0.id == scope }?.root.lastPathComponent ?? LibraryCopy.allFolders
+    if !omitted.isEmpty { region += " · 手动排除 " + String(omitted.count) + " 份" }
     if natural, let plan { return region + " · " + plan.summary }
     return region + " · " + (every ? "全部词" : "任一词") + " · " + (format.isEmpty ? "全部格式" : format)
       + " · " + submitted
@@ -103,11 +127,13 @@ import SwiftUI
       let response = try await withTaskCancellationHandler(
         operation: { try await worker.value }, onCancel: { worker.cancel() })
       if let report = response.0 { coverage = report }
+      restoreResults()
       result = response.1
       ready = true
       submitted = text
     } catch is CancellationError {} catch {
       errorText = error.localizedDescription
+      restoreResults()
       result = SearchResults()
       ready = false
     }

@@ -59,11 +59,8 @@ import SwiftUI
       browser
     }
   }
-  func addSource() {
-    let count = model.sources.count
-    model.choose()
-    if model.sources.count > count { home = false }
-  }
+  @State private var selection: FolderSelection?
+  func addSource() { selection = model.choose() }
   func read() {
     guard let output = organizer.destination else { return }
     var path: String?
@@ -217,13 +214,31 @@ import SwiftUI
       Color(red: 0.12, green: 0.52, blue: 0.38)
     )
     .onChange(of: model.active, initial: true) { organizer.restore(model.root, id: model.active) }
+    .sheet(item: $selection) { draft in
+      FolderPreview(selection: draft) { rules in
+        let before = model.sources.count
+        model.add(rules)
+        if model.sources.count > before { home = false }
+      }
+    }
     .quickLookPreview($preview)
     .alert("移除当前文件夹？", isPresented: $removing) {
       Button("取消", role: .cancel) {}
-      Button("移除", role: .destructive) { model.remove() }.accessibilityIdentifier(
+      if let destination = organizer.destination {
+        Button("移除并将整理稿移到废纸篓", role: .destructive) {
+          do {
+            guard let root = model.root, let id = model.active,
+              organizer.folder(root, id, nil) == destination, !overlap(root, destination)
+            else { return }
+            try FileManager.default.trashItem(at: destination, resultingItemURL: nil)
+            model.remove()
+          } catch { model.notice = error.localizedDescription }
+        }.accessibilityIdentifier("source.trash")
+      }
+      Button("仅移除文件夹", role: .destructive) { model.remove() }.accessibilityIdentifier(
         "source.confirm")
     } message: {
-      Text("库苗将停止访问这个文件夹。电脑上的原文件会保留。")
+      Text("原文件始终保留。若同时移走整理稿，手工修改和冲突副本也会移到废纸篓。")
     }
     .alert(
       "文件夹提示",

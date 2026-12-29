@@ -8,11 +8,15 @@
 
 *图中使用模拟资料和中文界面。仓库名为 kumiao，Swift 包和应用文件名沿用 Kumio。*
 
+添加前可预览各格式数量并排除私密子文件夹。整理失败时可单独重试，遇到手工修改过的整理稿会保留原稿并另存新稿。搜索结果单列仅路径命中的文件。本次排除或恢复会同步更新统计和导出报告。
+
+[开放文档格式](docs/KUMIO-MD.md) · [Markdown 样例](docs/examples/policy.txt.md) · [首期验收](docs/ACCEPTANCE.md)
+
 ## 系统与硬件
 
 | 使用场景 | 建议配置 |
 | --- | --- |
-| 当前版本 v0.9.0 | macOS 14 Sonoma 或更高版本，Apple Silicon（arm64） |
+| 当前版本 v0.10.0 | macOS 14 Sonoma 或更高版本，Apple Silicon（arm64） |
 | 文档整理、搜索、连接外部模型服务 | 建议从 Apple M1、8 GB 统一内存起步 |
 | 计划使用未来的内置 MLX 本地推理 | 建议选择 16 GB 或以上统一内存。较大模型或较长上下文可优先考虑 24 GB 或以上 |
 

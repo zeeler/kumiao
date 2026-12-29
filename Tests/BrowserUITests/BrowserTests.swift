@@ -831,3 +831,82 @@ extension BrowserTests {
       ).frame(width: 765).defaultAppStorage(prefs), "qa-products", false)
   }
 }
+
+extension BrowserTests {
+  @MainActor func testScopePreviewAndRestore() async throws {
+    let k = UUID().uuidString
+    let prefs = UserDefaults(suiteName: k)!
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(k)
+    let root = tmp.appendingPathComponent("资料")
+    let hidden = root.appendingPathComponent("私密")
+    defer {
+      prefs.removePersistentDomain(forName: k)
+      try? FileManager.default.removeItem(at: tmp)
+    }
+    try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
+    try Data("公开".utf8).write(to: root.appendingPathComponent("可见.txt"))
+    try Data("隐私".utf8).write(to: hidden.appendingPathComponent("不可见.txt"))
+    let inventory = try Inventory(root)
+    XCTAssertEqual(inventory.paths.count, 2)
+    let view = FolderPreview(
+      selection: FolderSelection(urls: [root]), confirm: { _ in }, scans: [root: inventory],
+      excluded: [root: ["私密"]])
+    try capture(view, "scope-preview", false)
+    try capture(view, "scope-preview-dark", true)
+    try capture(view.environment(\.dynamicTypeSize, .accessibility1), "scope-large", false)
+    let browser = Browser(store: prefs)
+    browser.add([root: ["私密"]])
+    let restored = Browser(store: prefs)
+    XCTAssertEqual(restored.excluded, ["私密"])
+    let organizer = Organizer()
+    XCTAssertEqual(restored.searchScopes(organizer).first?.exclusions, ["私密"])
+    for _ in 0..<100 where restored.busy { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(restored.items.count, 1)
+    browser.reset()
+    restored.remove()
+  }
+}
+
+extension BrowserTests {
+  @MainActor func testReviewAndOfflineRecovery() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let root = tmp.appendingPathComponent("资料")
+    let offline = tmp.appendingPathComponent("离线")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    for i in 1...3 {
+      let text = "制度编号：AB-123\n版本号：" + String(i) + "\n" + (i == 1 ? "旧版" : "隐私正文")
+      try Data(text.utf8).write(to: root.appendingPathComponent("制度" + String(i) + ".txt"))
+    }
+    try Data("无关".utf8).write(to: root.appendingPathComponent("隐私线索.txt"))
+    let db = SearchIndex(directory: tmp.appendingPathComponent("db"))
+    let scopes = [SearchScope(id: "a", root: root, output: tmp.appendingPathComponent("out"))]
+    let job = Organizer()
+    await job.check(scopes, index: db)
+    let ui = SearchModel(scopes, index: db)
+    ui.query = "隐私"
+    await ui.execute()
+    XCTAssertEqual(ui.shown.count, 3)
+    let item = try XCTUnwrap(ui.shown.first { $0.location != "文件路径" })
+    let related = try await ui.related(item)
+    XCTAssertEqual(related.map(\.path), ["制度1.txt"])
+    XCTAssertEqual(ui.result.files.count, 3)
+    try capture(SearchView(model: ui, close: {}, read: { _ in }), "path-matches", false)
+    ui.omit(try XCTUnwrap(ui.shown.first { $0.location == "文件路径" }))
+    XCTAssertEqual(ui.result.files.count, 2)
+    XCTAssertTrue(ui.report().contains("手动排除 1 份"))
+    XCTAssertFalse(ui.report().contains("隐私线索.txt"))
+    try capture(SearchView(model: ui, close: {}, read: { _ in }), "review-count", true)
+    ui.restoreResults()
+    XCTAssertEqual(ui.result.files.count, 3)
+    try FileManager.default.moveItem(at: root, to: offline)
+    await job.check(scopes, index: db)
+    XCTAssertTrue(try db.search("").files.isEmpty)
+    XCTAssertTrue(
+      FileManager.default.fileExists(
+        atPath: scopes[0].output.appendingPathComponent("制度1.txt.md").path))
+    try FileManager.default.moveItem(at: offline, to: root)
+    await job.check(scopes, index: db)
+    XCTAssertEqual(try db.search("").files.count, 4)
+  }
+}

@@ -18,9 +18,12 @@ import SwiftUI
   func searchScopes(_ organizer: Organizer) -> [SearchScope] {
     sources.compactMap { s in
       guard let root = locations[s.id] else { return nil }
-      return SearchScope(id: s.id.uuidString, root: root, output: organizer.folder(root, s.id, nil))
+      return SearchScope(
+        id: s.id.uuidString, root: root, output: organizer.folder(root, s.id, nil),
+        exclusions: s.exclusions ?? [])
     }
   }
+  var excluded: Set<String> { sources.first { $0.id == active }?.exclusions ?? [] }
   var root: URL? { active.flatMap { locations[$0] } }
   var backReturnsHome: Bool {
     guard let folder, let root else { return true }
@@ -47,29 +50,34 @@ import SwiftUI
     locations[source.id] = result.url
     if result.stale, let i = sources.firstIndex(where: { $0.id == source.id }) {
       sources[i] = try Source(result.url, id: source.id)
+      sources[i].exclusions = source.exclusions
       try save(sources, store)
     }
   }
-  func choose() {
+  func choose() -> FolderSelection? {
     guard readable else {
       notice = "无法读取已添加的文件夹列表"
-      return
+      return nil
     }
     let p = NSOpenPanel()
     p.canChooseFiles = false
     p.canChooseDirectories = true
     p.allowsMultipleSelection = true
     p.prompt = "添加文件夹"
-    guard p.runModal() == .OK else { return }
+    guard p.runModal() == .OK else { return nil }
+    return FolderSelection(urls: p.urls)
+  }
+  func add(_ selected: [URL: Set<String>]) {
     var first: Source?
     var skipped = [String]()
-    for url in p.urls {
+    for url in selected.keys.sorted(by: { $0.pathComponents.count < $1.pathComponents.count }) {
       do {
         if locations.values.contains(where: { overlap($0, url) }) {
           skipped.append(url.lastPathComponent)
           continue
         }
-        let s = try Source(url)
+        var s = try Source(url)
+        s.exclusions = selected[url]
         try connect(s)
         try save(sources + [s], store)
         sources.append(s)
@@ -129,7 +137,11 @@ import SwiftUI
         let result = try await withTaskCancellationHandler(
           operation: { try await task.value }, onCancel: { task.cancel() })
         guard !Task.isCancelled else { return }
-        items = result
+        items = result.filter { entry in
+          let path = entry.url.pathComponents.dropFirst(root.pathComponents.count).joined(
+            separator: "/")
+          return !isExcluded(path, from: excluded)
+        }
       } catch {
         guard !Task.isCancelled else { return }
         problem = "请检查磁盘连接或文件夹权限。" + error.localizedDescription

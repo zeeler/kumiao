@@ -4,7 +4,9 @@ import SQLite3
 public struct SearchScope: Sendable {
   public let id: String
   public let root, output: URL
-  public init(id: String, root: URL, output: URL) {
+  public let exclusions: Set<String>
+  public init(id: String, root: URL, output: URL, exclusions: Set<String> = []) {
+    self.exclusions = exclusions
     self.id = id
     self.root = root
     self.output = output
@@ -159,7 +161,7 @@ public struct SearchIndex: Sendable {
         continue
       }
       let files = Dictionary(drafts.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-      for (path, m) in manifest {
+      for (path, m) in manifest where !isExcluded(path, from: scope.exclusions) {
         try Task.checkCancellation()
         guard let uuid = m["id"], let hash = m["sha256"], let draft = files[path],
           m["status"] != "failed"

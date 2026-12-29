@@ -4,9 +4,11 @@ import Foundation
 public struct Report: Sendable {
   public var changed = false
   public var written = 0, unchanged = 0, skipped = 0
+  public var conflicts = [String: URL]()
+  public var failures = [String]()
   public var issues = [String]()
   public var summary: String {
-    "生成 \(written) · 未变 \(unchanged) · 跳过 \(skipped) · 提示 \(issues.count)"
+    "生成 \(written) · 未变 \(unchanged) · 跳过 \(skipped) · 失败 \(failures.count)"
   }
 }
 private struct Stamp: Codable {
@@ -48,7 +50,7 @@ private func verify(_ target: URL, _ package: Bool) throws -> [String: String] {
 }
 private func convert(
   _ file: URL, _ relative: String, _ parent: URL, _ alias: String, _ report: inout Report,
-  _ requestedNotes: Bool?
+  _ requestedNotes: Bool?, allowCopy: Bool = true
 ) throws -> Stamp {
   let name = file.lastPathComponent
   let ext = file.pathExtension.lowercased()
@@ -67,8 +69,17 @@ private func convert(
   let data = try Data(contentsOf: file)
   let hash = digest(data)
   if exists(target) {
-    guard let old = previous, try verify(target, package) == old.files else {
-      throw Issue("已有同名内容或手工修改，保留原稿，未更新")
+    guard let old = previous else { throw Issue("同名文件已保留，未覆盖") }
+    guard (try? verify(target, package)) == old.files else {
+      guard allowCopy else { throw Issue("冲突副本也已修改，已保留两份手工稿") }
+      let conflicts = parent.appendingPathComponent(".kumio-conflicts")
+      try ensure(conflicts)
+      let dir = conflicts.appendingPathComponent(digest(Data((relative + hash).utf8)))
+      try ensure(dir)
+      var separate = Report()
+      _ = try convert(file, relative, dir, alias, &separate, notes, allowCopy: false)
+      report.conflicts[relative] = dir
+      throw Issue("保留手工稿，新稿已另存为冲突副本")
     }
     if old.hash == hash && old.parser == parser {
       report.unchanged += 1
@@ -153,7 +164,8 @@ private func fingerprint(_ file: URL) throws -> String {
 }
 public func exportFolder(
   _ root: URL, to output: URL, includeNotes: Bool = false,
-  automatic: Bool = false, progress: @Sendable (String) -> Void = { _ in }
+  automatic: Bool = false, excluding rules: Set<String> = [], retry: String? = nil,
+  progress: @Sendable (String) -> Void = { _ in }
 ) throws -> Report {
   guard !overlap(root, output) else { throw Issue("来源和输出目录不能互相包含") }
   try ensure(output)
@@ -161,12 +173,20 @@ public func exportFolder(
   let old = try? JSONDecoder().decode(
     [String: [String: String]].self, from: Data(contentsOf: manifestURL))
   var report = Report()
-  var manifest = [String: [String: String]]()
+  var manifest = retry == nil ? [:] : (old ?? [:]).filter { !isExcluded($0.key, from: rules) }
+  if retry != nil && old == nil { throw Issue("找不到原整理清单，请重新整理整个文件夹。") }
+  var retried = false
   func visit(_ folder: URL, _ dest: URL, _ prefix: String) throws {
     for e in try listing(root, folder) {
       try Task.checkCancellation()
       let name = e.url.lastPathComponent
       let path = prefix + name
+      if isExcluded(path, from: rules) || ignored(e) { continue }
+      if let retry, path != retry && !(e.folder && retry.hasPrefix(path + "/")) { continue }
+      if path == retry {
+        retried = true
+        manifest[path] = nil
+      }
       var attempted: String?
       do {
         if e.folder {
@@ -199,7 +219,8 @@ public func exportFolder(
           progress(path)
           let record = try autoreleasepool {
             try convert(
-              e.url, path, dest, root.lastPathComponent, &report, automatic ? nil : includeNotes)
+              e.url, path, dest, root.lastPathComponent, &report,
+              automatic || retry != nil ? nil : includeNotes)
           }
           guard try fingerprint(e.url) == before else { throw Issue("文件正在修改，将在下次检查时重试") }
           manifest[path] = [
@@ -215,6 +236,7 @@ public func exportFolder(
         }
       } catch is CancellationError { throw CancellationError() } catch {
         manifest[path] = ["status": "failed", "reason": error.localizedDescription]
+        if let dir = report.conflicts[path] { manifest[path]?["copyID"] = dir.lastPathComponent }
         if let attempted {
           manifest[path]?["stamp"] = attempted
           manifest[path]?["retry"] = String(Date().addingTimeInterval(300).timeIntervalSince1970)
@@ -224,6 +246,21 @@ public func exportFolder(
     }
   }
   try visit(root, output, "")
+  if retry != nil && !retried { throw Issue("文件已移除或无法访问，请刷新。") }
+  report.failures = manifest.filter { $0.value["status"] == "failed" }.keys.sorted()
+  for path in report.failures {
+    if let key = manifest[path]?["copyID"], key.count == 64, key.allSatisfy({ $0.isHexDigit }),
+      !path.split(separator: "/").contains("..")
+    {
+      report.conflicts[path] = output.appendingPathComponent(path).deletingLastPathComponent()
+        .appendingPathComponent(".kumio-conflicts").appendingPathComponent(key)
+    }
+  }
+  if retry != nil {
+    for path in report.failures where path != retry {
+      report.issues.append(path + " · " + (manifest[path]?["reason"] ?? "未完成"))
+    }
+  }
   try Task.checkCancellation()
   report.changed = old != manifest || report.written > 0
   if automatic && !report.changed { return report }

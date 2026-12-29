@@ -9,6 +9,8 @@ struct ResultRow: View {
   let read: () -> Void
   let preview: () -> Void
   let edit: () -> Void
+  var omit: (() -> Void)? = nil
+  var related: (() -> Void)? = nil
   @Environment(\.colorScheme) private var scheme
   private var name: String { (file.path as NSString).lastPathComponent }
   private var kind: String { (name as NSString).pathExtension.uppercased() }
@@ -73,6 +75,13 @@ struct ResultRow: View {
             Button("阅读整理稿", action: read).accessibilityIdentifier("search.menu.read." + file.id)
             Button("查看原文件", action: preview).accessibilityIdentifier(
               "search.menu.original." + file.id)
+            if let related, !file.group.isEmpty {
+              Button("查看全库同组资料", action: related).accessibilityIdentifier(
+                "search.related." + file.id)
+            }
+            if let omit {
+              Button("从本次统计中排除", action: omit).accessibilityIdentifier("search.omit." + file.id)
+            }
             if !reviewing {
               Button("核对版本", action: edit).accessibilityIdentifier("search.edit." + file.id)
             }
