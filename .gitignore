@@ -1,0 +1,53 @@
+# SwiftPM, Xcode, local builds and test captures
+.build/
+.swiftpm/
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+*.xcarchive/
+*.app/
+*.dmg
+*.dSYM/
+*.log
+.DS_Store
+.AppleDouble
+.vscode/
+.idea/
+
+# Local plans and machine-specific configuration
+/docs/superpowers/
+.env
+.env.*
+!.env.example
+*.local.xcconfig
+*.p12
+*.p8
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+secrets.json
+
+# Local library, derived content and search data
+/Library/
+/整理稿/
+/检索/
+/报告/
+.kumio-*.json
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+主题.json
+版本确认.json
+
+# Downloaded models and caches, including future MLX weights
+/models/
+/weights/
+.cache/
+*.safetensors
+*.gguf
+*.mlmodelc/
+*.mlpackage/
